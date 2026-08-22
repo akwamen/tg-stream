@@ -12,6 +12,11 @@ jobs:
   stream:
     runs-on: ubuntu-latest
     steps:
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
       - name: Run FFmpeg Stream
         run: |
           ffmpeg -user_agent "VLC/3.0.16 LibVLC/3.0.16" \
