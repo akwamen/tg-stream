@@ -6,7 +6,7 @@ on:
       channel_id:
         description: 'Номер канала (ID)'
         required: true
-        default: '1913021'
+        default: '79486'
 
 jobs:
   stream:
