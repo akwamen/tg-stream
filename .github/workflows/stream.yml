@@ -6,7 +6,7 @@ on:
       channel_id:
         description: 'Номер канала (stream_id)'
         required: true
-        default: '79486'
+        default: '2139014'
 
 jobs:
   stream:
@@ -25,20 +25,17 @@ jobs:
           while [ $(date +%s) -lt $END_TIME ]; do
             echo "=== $(date -u +%Y-%m-%dT%H:%M:%SZ) — запуск ffmpeg ==="
 
-            ffmpeg -user_agent "VLC/3.0.20 LibVLC/3.0.20" \
+            ffmpeg -user_agent "VLC/3.0.16 LibVLC/3.0.16" \
               -rw_timeout 15000000 \
               -reconnect 1 -reconnect_streamed 1 -reconnect_at_eof 1 -reconnect_delay_max 5 \
               -err_detect ignore_err -fflags +genpts+discardcorrupt -max_delay 5000000 \
               -thread_queue_size 4096 -analyzeduration 5000000 -probesize 10000000 \
-              -i "http://xtreme.ink/live/f2fc789b6df3/c4459ae7a1/${{ inputs.channel_id }}.ts" \
+              -re -i "http://line.xtremetv.pro/live/wyegep2ecg/kpptdkjqsd/${{ inputs.channel_id }}.ts" \
               -map 0:v:0 -map 0:a:0 -c:v copy -bsf:v h264_mp4toannexb -flags +global_header \
               -c:a aac -b:a 128k -ar 44100 -ac 2 \
               -fps_mode passthrough -avoid_negative_ts make_zero -max_interleave_delta 0 -max_muxing_queue_size 4096 \
-              -f flv -flvflags no_duration_filesize "rtmps://dc4-1.rtmp.t.me/s/4462046772:lxSekoNvb9ly222yW_r4fw"
+              -f flv -flvflags no_duration_filesize "rtmps://dc4-1.rtmp.t.me/s/ТВОЙ_КЛЮЧ"
 
-            EXIT_CODE=$?
-            echo "=== ffmpeg завершился с кодом $EXIT_CODE, пауза 5 сек ==="
+            echo "=== ffmpeg завершился с кодом $?, пауза 5 сек ==="
             sleep 5
           done
-
-          echo "Время job подходит к концу — выходим штатно."
