@@ -21,10 +21,8 @@ jobs:
         run: |
           set +e
           END_TIME=$(( $(date +%s) + 5*3600 + 45*60 ))
-
           while [ $(date +%s) -lt $END_TIME ]; do
-            echo "=== $(date -u +%Y-%m-%dT%H:%M:%SZ) — запуск ffmpeg ==="
-
+            echo "=== $(date -u +%H:%M:%S) start ==="
             ffmpeg -user_agent "VLC/3.0.16 LibVLC/3.0.16" \
               -rw_timeout 15000000 \
               -reconnect 1 -reconnect_streamed 1 -reconnect_at_eof 1 -reconnect_delay_max 5 \
@@ -33,4 +31,9 @@ jobs:
               -re -i "http://line.xtremetv.pro/live/wyegep2ecg/kpptdkjqsd/${{ inputs.channel_id }}.ts" \
               -map 0:v:0 -map 0:a:0 -c:v copy -bsf:v h264_mp4toannexb -flags +global_header \
               -c:a aac -b:a 128k -ar 44100 -ac 2 \
-              -fps_mode passthrough
+              -fps_mode passthrough -avoid_negative_ts make_zero -max_interleave_delta 0 -max_muxing_queue_size 4096 \
+              -f flv -flvflags no_duration_filesize "rtmps://dc4-1.rtmp.t.me/s/4462046772:lxSekoNvb9ly222yW_r4fw"
+            echo "=== ffmpeg exit code $? ==="
+            sleep 5
+          done
+          echo "finished"
