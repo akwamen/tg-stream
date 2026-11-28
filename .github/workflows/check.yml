@@ -1,0 +1,26 @@
+name: Check source
+on:
+  workflow_dispatch:
+    inputs:
+      check_new:
+        description: 'Проверять и xtreme.ink (true/false)'
+        required: true
+        default: 'false'
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Check old source
+        run: |
+          echo "Runner IP: $(curl -s https://api.ipify.org)"
+          curl -s -o /dev/null -m 10 -w "OLD line.xtremetv.pro -> %{http_code}\n" \
+            -A "VLC/3.0.20 LibVLC/3.0.20" \
+            "http://line.xtremetv.pro/live/wyegep2ecg/kpptdkjqsd/79486.ts"
+
+      - name: Check new source
+        if: ${{ inputs.check_new == 'true' }}
+        run: |
+          curl -s -o /dev/null -m 10 -w "NEW xtreme.ink -> %{http_code}\n" \
+            -A "VLC/3.0.20 LibVLC/3.0.20" \
+            "http://xtreme.ink/live/f2fc789b6df3/c4459ae7a1/1610992.ts"
