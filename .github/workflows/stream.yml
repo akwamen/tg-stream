@@ -6,7 +6,7 @@ on:
       channel_id:
         description: 'Номер канала (stream_id)'
         required: true
-        default: '2139014'
+        default: '2139013'
 
 jobs:
   stream:
@@ -33,9 +33,4 @@ jobs:
               -re -i "http://line.xtremetv.pro/live/wyegep2ecg/kpptdkjqsd/${{ inputs.channel_id }}.ts" \
               -map 0:v:0 -map 0:a:0 -c:v copy -bsf:v h264_mp4toannexb -flags +global_header \
               -c:a aac -b:a 128k -ar 44100 -ac 2 \
-              -fps_mode passthrough -avoid_negative_ts make_zero -max_interleave_delta 0 -max_muxing_queue_size 4096 \
-              -f flv -flvflags no_duration_filesize "rtmps://dc4-1.rtmp.t.me/s/ТВОЙ_КЛЮЧ"
-
-            echo "=== ffmpeg завершился с кодом $?, пауза 5 сек ==="
-            sleep 5
-          done
+              -fps_mode passthrough
