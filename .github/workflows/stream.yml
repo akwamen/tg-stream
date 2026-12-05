@@ -1,3 +1,4 @@
+
 name: Telegram Live Stream
 
 on:
@@ -6,7 +7,8 @@ on:
       channel_id:
         description: 'Номер канала (stream_id)'
         required: true
-        default: '2139013'
+        default: '317036'
+        type: string
 
 jobs:
   stream:
@@ -28,7 +30,7 @@ jobs:
               -reconnect 1 -reconnect_streamed 1 -reconnect_at_eof 1 -reconnect_delay_max 5 \
               -err_detect ignore_err -fflags +genpts+discardcorrupt -max_delay 5000000 \
               -thread_queue_size 4096 -analyzeduration 5000000 -probesize 10000000 \
-              -re -i "http://line.xtremetv.pro/live/wyegep2ecg/kpptdkjqsd/${{ inputs.channel_id }}.ts" \
+              -re -i "http://xtreme.ink/live/c4866ae98933/9c2edc2ffd/${{ inputs.channel_id }}.ts" \
               -map 0:v:0 -map 0:a:0 -c:v copy -bsf:v h264_mp4toannexb -flags +global_header \
               -c:a aac -b:a 128k -ar 44100 -ac 2 \
               -fps_mode passthrough -avoid_negative_ts make_zero -max_interleave_delta 0 -max_muxing_queue_size 4096 \
