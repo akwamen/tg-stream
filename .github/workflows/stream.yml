@@ -5,37 +5,73 @@ on:
   workflow_dispatch:
     inputs:
       channel_id:
-        description: 'Номер канала (stream_id)'
+        description: 'Введите ID канала'
         required: true
         default: '317036'
         type: string
 
 jobs:
   stream:
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
     steps:
       - name: Install FFmpeg
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
 
-      - name: Run FFmpeg Stream (with auto-restart)
+      - name: Configure stream
         run: |
-          set +e
-          END_TIME=$(( $(date +%s) + 5*3600 + 45*60 ))
-          while [ $(date +%s) -lt $END_TIME ]; do
-            echo "=== $(date -u +%H:%M:%S) start ==="
-            ffmpeg -user_agent "VLC/3.0.16 LibVLC/3.0.16" \
+          echo "STREAM_URL=http://line.xtremehdplus.org/live/15549db7a7/12f9042098ce/${{ inputs.channel_id }}.ts" >> "$GITHUB_ENV"
+          echo "RTMP_URL=rtmps://dc4-1.rtmp.t.me/s/4462046772:lxSekoNvb9ly222yW_r4fw" >> "$GITHUB_ENV"
+
+      - name: Test IPTV stream
+        run: |
+          echo "Testing IPTV connection..."
+
+          ffmpeg -hide_banner -loglevel info \
+            -rw_timeout 15000000 \
+            -i "$STREAM_URL" \
+            -t 10 \
+            -map 0:v:0 \
+            -map 0:a:0? \
+            -f null -
+
+          echo "IPTV test successful."
+
+      - name: Stream to Telegram
+        run: |
+          echo "Starting Telegram live stream..."
+
+          while true; do
+            ffmpeg -nostdin -hide_banner \
+              -loglevel info \
+              -stats_period 2 \
               -rw_timeout 15000000 \
-              -reconnect 1 -reconnect_streamed 1 -reconnect_at_eof 1 -reconnect_delay_max 5 \
-              -err_detect ignore_err -fflags +genpts+discardcorrupt -max_delay 5000000 \
-              -thread_queue_size 4096 -analyzeduration 5000000 -probesize 10000000 \
-              -re -i "http://xtreme.ink/live/c4866ae98933/9c2edc2ffd/${{ inputs.channel_id }}.ts" \
-              -map 0:v:0 -map 0:a:0 -c:v copy -bsf:v h264_mp4toannexb -flags +global_header \
-              -c:a aac -b:a 128k -ar 44100 -ac 2 \
-              -fps_mode passthrough -avoid_negative_ts make_zero -max_interleave_delta 0 -max_muxing_queue_size 4096 \
-              -f flv -flvflags no_duration_filesize "rtmps://dc4-1.rtmp.t.me/s/4462046772:lxSekoNvb9ly222yW_r4fw"
-            echo "=== ffmpeg exit code $? ==="
-            sleep 5
+              -reconnect 1 \
+              -reconnect_streamed 1 \
+              -reconnect_delay_max 5 \
+              -i "$STREAM_URL" \
+              -map 0:v:0 \
+              -map 0:a:0? \
+              -vf "scale=-2:720,fps=30" \
+              -c:v libx264 \
+              -preset veryfast \
+              -b:v 2500k \
+              -maxrate 2500k \
+              -bufsize 5000k \
+              -g 60 \
+              -keyint_min 60 \
+              -sc_threshold 0 \
+              -pix_fmt yuv420p \
+              -c:a aac \
+              -b:a 128k \
+              -ar 44100 \
+              -ac 2 \
+              -f flv \
+              "$RTMP_URL"
+
+            echo "FFmpeg stopped. Restarting in 10 seconds..."
+            sleep 10
           done
-          echo "finished"
