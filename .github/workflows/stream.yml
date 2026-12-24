@@ -98,7 +98,8 @@ jobs:
           IPTV_USER: ${{ secrets.IPTV_USER }}
           IPTV_PASS: ${{ secrets.IPTV_PASS }}
           RTMP_URL: ${{ secrets.TELEGRAM_RTMP_URL }}
-          FPS: '30'            # для источника 50 к/с значение 25 даёт более плавную картинку
+          VIDEO_MODE: 'copy'   # copy = без перекодирования H.264; encode = всегда перекодировать
+          FPS: '25'            # действует только при перекодировании
           REQUIRE_AUDIO: '1'   # 0 = разрешить канал без звука
         run: |
           set +e          # ошибки проверяются явно; -e оборвал бы цикл восстановления
@@ -263,6 +264,16 @@ jobs:
             AUDIO=(-an)
             (( HAS_AUDIO )) && AUDIO=(-map 0:a:0 -c:a aac -b:a 128k -ar 44100 -ac 2)
 
+            if [[ "$VIDEO_MODE" == copy && "$VCODEC" == h264 ]]; then
+              VIDEO=(-c:v copy)
+              echo "Видео: копирую без перекодирования"
+            else
+              VIDEO=(-c:v libx264 -preset superfast -pix_fmt yuv420p
+                     -vf "scale=-2:720,fps=$FPS" -b:v 2500k -maxrate 2500k -bufsize 5000k
+                     -g $((FPS * 2)) -keyint_min $((FPS * 2)) -sc_threshold 0)
+              echo "Видео: перекодирую $VCODEC в H.264 720p, FPS=$FPS"
+            fi
+
             : > "$PROGRESS"; : > "$LOG"
             rm -f "$WORK/pipe"; mkfifo "$WORK/pipe" || die RUNNER_ERROR "mkfifo"
             redact < "$WORK/pipe" &
@@ -277,9 +288,7 @@ jobs:
               -reconnect_on_network_error 1 -reconnect_delay_max 5 \
               -fflags +genpts+discardcorrupt -thread_queue_size 1024 \
               -i "$SOURCE" \
-              -map 0:v:0 -c:v libx264 -preset superfast -pix_fmt yuv420p \
-              -vf "scale=-2:720,fps=$FPS" -b:v 2500k -maxrate 2500k -bufsize 5000k \
-              -g $((FPS * 2)) -keyint_min $((FPS * 2)) -sc_threshold 0 \
+              -map 0:v:0 "${VIDEO[@]}" \
               "${AUDIO[@]}" \
               -max_interleave_delta 1000000 -flvflags no_duration_filesize \
               -tls_verify 1 -ca_file "$CA_FILE" \
@@ -290,6 +299,8 @@ jobs:
             while kill -0 "$PID" 2>/dev/null; do
               nap 5
               FRAME=$(num frame) SIZE=$(num total_size) US=$(num out_time_us)
+              # при копировании FFmpeg не пишет frame=, поэтому прогресс считаем по времени потока
+              [[ "${VIDEO[1]}" == copy ]] && FRAME=$US
 
               if (( FRAME > LAST_FRAME && SIZE > LAST_SIZE )); then
                 LAST_FRAME=$FRAME LAST_SIZE=$SIZE LAST_MOVE=$SECONDS
@@ -301,7 +312,7 @@ jobs:
 
               if (( SENT && SECONDS - LAST_REPORT >= 60 )); then
                 RATE=$(( (US - REPORT_US) / ((SECONDS - LAST_REPORT) * 10000) ))
-                echo "STATUS: ${FRAME} кадров, $((SIZE / 1048576)) МиБ, скорость ${RATE}% реального времени, дропы=$(num drop_frames)"
+                echo "STATUS: эфир $((US / 1000000)) с, $((SIZE / 1048576)) МиБ, скорость ${RATE}% реального времени, дропы=$(num drop_frames)"
                 (( RATE >= 95 )) || warn STREAM_TOO_SLOW "${RATE}%: медленный источник, кодирование или отправка (точно: UNKNOWN)"
                 REPORT_US=$US LAST_REPORT=$SECONDS
               fi
