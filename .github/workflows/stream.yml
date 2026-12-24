@@ -1,4 +1,3 @@
-
 name: Telegram Live Stream
 
 on:
@@ -10,6 +9,12 @@ on:
         default: '317036'
         type: string
 
+permissions: {}
+
+concurrency:
+  group: telegram-live
+  cancel-in-progress: true
+
 jobs:
   stream:
     runs-on: ubuntu-24.04
@@ -18,60 +23,137 @@ jobs:
     steps:
       - name: Install FFmpeg
         run: |
+          command -v ffmpeg && exit 0
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg
 
-      - name: Configure stream
+      - name: Stream with watchdog
+        env:
+          CHANNEL_ID: ${{ inputs.channel_id }}
+          IPTV_HOST: ${{ secrets.IPTV_HOST }}
+          IPTV_USER: ${{ secrets.IPTV_USER }}
+          IPTV_PASS: ${{ secrets.IPTV_PASS }}
+          RTMP_URL: ${{ secrets.TELEGRAM_RTMP_URL }}
+        shell: bash
         run: |
-          echo "STREAM_URL=http://line.xtremehdplus.org/live/15549db7a7/12f9042098ce/${{ inputs.channel_id }}.ts" >> "$GITHUB_ENV"
-          echo "RTMP_URL=rtmps://dc4-1.rtmp.t.me/s/3643827265:48Aq2uaZlVlMjQL1olpTOQ" >> "$GITHUB_ENV"
+          set +e
+          set -u -o pipefail
 
-      - name: Test IPTV stream
-        run: |
-          echo "Testing IPTV connection..."
+          [[ "$CHANNEL_ID" =~ ^[0-9]+$ ]] || { echo "::error::ID канала должен быть числом"; exit 1; }
+          [[ -n "$IPTV_HOST" ]] || { echo "::error::Нет секрета IPTV_HOST"; exit 1; }
+          [[ -n "$IPTV_USER" ]] || { echo "::error::Нет секрета IPTV_USER"; exit 1; }
+          [[ -n "$IPTV_PASS" ]] || { echo "::error::Нет секрета IPTV_PASS"; exit 1; }
+          [[ -n "$RTMP_URL" ]] || { echo "::error::Нет секрета TELEGRAM_RTMP_URL"; exit 1; }
 
-          ffmpeg -hide_banner -loglevel info \
-            -rw_timeout 15000000 \
-            -i "$STREAM_URL" \
-            -t 10 \
-            -map 0:v:0 \
-            -map 0:a:0? \
-            -f null -
+          SOURCE="http://${IPTV_HOST}/live/${IPTV_USER}/${IPTV_PASS}/${CHANNEL_ID}.ts"
+          echo "::add-mask::$SOURCE"
 
-          echo "IPTV test successful."
+          INPUT_OPTS=(-rw_timeout 15000000 -reconnect 1 -reconnect_streamed 1
+                      -reconnect_on_network_error 1 -reconnect_delay_max 5)
 
-      - name: Stream to Telegram
-        run: |
-          echo "Starting Telegram live stream..."
+          PROGRESS=/tmp/ffmpeg-progress
+          MAX_RUNTIME=${MAX_RUNTIME:-20700}
+          STALL_LIMIT=${STALL_LIMIT:-60}
+          FAILURES=0
+          PID=""
 
-          while true; do
-            ffmpeg -nostdin -hide_banner \
-              -loglevel info \
-              -stats_period 2 \
-              -rw_timeout 15000000 \
-              -reconnect 1 \
-              -reconnect_streamed 1 \
-              -reconnect_delay_max 5 \
-              -i "$STREAM_URL" \
-              -map 0:v:0 \
-              -map 0:a:0? \
-              -vf "scale=-2:720,fps=30" \
-              -c:v libx264 \
-              -preset veryfast \
-              -b:v 2500k \
-              -maxrate 2500k \
-              -bufsize 5000k \
-              -g 60 \
-              -keyint_min 60 \
-              -sc_threshold 0 \
-              -pix_fmt yuv420p \
-              -c:a aac \
-              -b:a 128k \
-              -ar 44100 \
-              -ac 2 \
-              -f flv \
-              "$RTMP_URL"
+          stop_ffmpeg() {
+            [[ -n "$PID" ]] || return 0
+            kill -TERM "$PID" 2>/dev/null
+            for _ in {1..10}; do
+              kill -0 "$PID" 2>/dev/null || break
+              sleep 1
+            done
+            kill -KILL "$PID" 2>/dev/null
+            wait "$PID" 2>/dev/null
+            EXIT_CODE=$?
+            PID=""
+          }
 
-            echo "FFmpeg stopped. Restarting in 10 seconds..."
-            sleep 10
+          trap 'stop_ffmpeg; exit 0' INT TERM
+
+          backoff() {
+            FAILURES=$((FAILURES + 1))
+            local n=$((FAILURES > 5 ? 5 : FAILURES))
+            local delay=$((5 * 2 ** (n - 1)))
+            (( delay > 60 )) && delay=60
+            echo "Повтор через ${delay} с (неудач подряд: $FAILURES)"
+            sleep "$delay"
+          }
+
+          while (( SECONDS < MAX_RUNTIME )); do
+            INFO=$(timeout 40 ffprobe -v error "${INPUT_OPTS[@]}" \
+              -show_entries stream=codec_name,codec_type -of csv=p=0 "$SOURCE")
+
+            VCODEC=$(awk -F, '$2=="video" && !f {print $1; f=1}' <<< "$INFO")
+            ACODEC=$(awk -F, '$2=="audio" && !f {print $1; f=1}' <<< "$INFO")
+
+            if [[ -z "$VCODEC" ]]; then
+              echo "::warning::Источник недоступен"
+              backoff
+              continue
+            fi
+
+            if [[ "$VCODEC" != h264 ]]; then
+              echo "::error::Видео $VCODEC, без перекодирования нужен H.264"
+              exit 1
+            fi
+
+            AUDIO_OPTS=(-c:a copy)
+            [[ -n "$ACODEC" && "$ACODEC" != aac ]] && AUDIO_OPTS=(-c:a aac -b:a 128k -ar 44100)
+
+            sleep 2
+            : > "$PROGRESS"
+            START=$SECONDS
+            LAST_POS=""
+            LAST_MOVE=$SECONDS
+
+            ffmpeg -nostdin -hide_banner -loglevel warning -stats \
+              -stats_period 5 -progress "$PROGRESS" \
+              "${INPUT_OPTS[@]}" \
+              -fflags +genpts+discardcorrupt \
+              -thread_queue_size 1024 \
+              -i "$SOURCE" \
+              -map 0:v:0 -map '0:a:0?' \
+              -c:v libx264 -preset superfast -pix_fmt yuv420p -r 30 -vf scale=-2:720 -b:v 2500k -maxrate 2500k -bufsize 5000k -g 60 "${AUDIO_OPTS[@]}" \
+              -max_interleave_delta 1000000 \
+              -flvflags no_duration_filesize \
+              -f flv "$RTMP_URL" &
+
+            PID=$!
+            EXIT_CODE=""
+
+            while kill -0 "$PID" 2>/dev/null; do
+              sleep 5
+
+              POS=$(grep '^out_time_us=' "$PROGRESS" | tail -n 1)
+
+              if [[ -n "$POS" && "$POS" != *N/A && "$POS" != "$LAST_POS" ]]; then
+                LAST_POS=$POS
+                LAST_MOVE=$SECONDS
+              fi
+
+              if (( SECONDS - LAST_MOVE > STALL_LIMIT )); then
+                echo "::warning::Поток завис, перезапускаю"
+                stop_ffmpeg
+              elif (( SECONDS >= MAX_RUNTIME )); then
+                stop_ffmpeg
+              fi
+            done
+
+            if [[ -n "$PID" ]]; then
+              wait "$PID"
+              EXIT_CODE=$?
+              PID=""
+            fi
+
+            RUNTIME=$((SECONDS - START))
+            echo "FFmpeg завершился: код $EXIT_CODE, проработал ${RUNTIME} с"
+
+            (( SECONDS >= MAX_RUNTIME )) && break
+
+            (( RUNTIME > 300 )) && FAILURES=0
+            backoff
           done
+
+          echo "Время сессии вышло"
