@@ -256,10 +256,13 @@ jobs:
             fi
           }
 
+          QUICK=0   # 1 = перезапуск без повторной проверки канала
           while (( SECONDS < MAX_RUNTIME )); do
-            VCODEC="" HAS_AUDIO=0
-            check_source || continue
-            nap 3   # даём IPTV освободить подключение после проверки
+            if (( ! QUICK )); then
+              VCODEC="" HAS_AUDIO=0
+              check_source || continue
+              nap 3   # даём IPTV освободить подключение после проверки
+            fi
 
             AUDIO=(-an)
             (( HAS_AUDIO )) && AUDIO=(-map 0:a:0 -c:a aac -b:a 128k -ar 44100 -ac 2)
@@ -313,7 +316,7 @@ jobs:
               if (( SENT && SECONDS - LAST_REPORT >= 60 )); then
                 RATE=$(( (US - REPORT_US) / ((SECONDS - LAST_REPORT) * 10000) ))
                 echo "STATUS: эфир $((US / 1000000)) с, $((SIZE / 1048576)) МиБ, скорость ${RATE}% реального времени, дропы=$(num drop_frames)"
-                (( RATE >= 95 )) || warn STREAM_TOO_SLOW "${RATE}%: медленный источник, кодирование или отправка (точно: UNKNOWN)"
+                (( RATE >= 80 )) || warn STREAM_TOO_SLOW "${RATE}%: медленный источник, кодирование или отправка (точно: UNKNOWN)"
                 REPORT_US=$US LAST_REPORT=$SECONDS
               fi
 
@@ -334,7 +337,7 @@ jobs:
             RUNTIME=$((SECONDS - START))
             echo "FFmpeg завершён: код $EXIT_CODE, работал ${RUNTIME} с"
 
-            if (( SENT && RUNTIME > 300 )); then FAILURES=0 SAME=0 LAST_CODE="" HEALTHY=1; else HEALTHY=0; fi
+            if (( SENT && RUNTIME > 300 )); then FAILURES=0 SAME=0 LAST_CODE="" HEALTHY=1 QUICK=1; else HEALTHY=0 QUICK=0; fi
 
             case "$KILL_CODE" in
               TIME_LIMIT) (( SENT && SECONDS - LAST_MOVE <= STALL_LIMIT )) && HEALTHY=1; break ;;
